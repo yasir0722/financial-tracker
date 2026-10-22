@@ -976,6 +976,63 @@ document.addEventListener('DOMContentLoaded', function() {
                 `${keepIds.size} transaction(s) marked to keep across ${groups.length} group(s); ${rows.length - keepIds.size} unkept transaction(s) marked for deletion`;
         }
 
+        content.addEventListener('click', function (event) {
+            const button = event.target.closest('.duplicate-lock-toggle');
+            if (!button) return;
+
+            const transactionId = button.dataset.transactionId;
+            button.disabled = true;
+            button.style.opacity = '0.5';
+
+            fetch(`/transactions/${encodeURIComponent(transactionId)}/toggle-lock`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').getAttribute('content')
+                }
+            })
+            .then(response => {
+                if (!response.ok) throw new Error(`Request failed with status ${response.status}`);
+                return response.json();
+            })
+            .then(data => {
+                if (!data.success) throw new Error(data.message || 'Unable to update transaction lock.');
+
+                button.dataset.locked = data.is_locked ? 'true' : 'false';
+                button.title = data.is_locked ? 'Click to unlock' : 'Click to lock';
+                button.setAttribute('aria-label', data.is_locked ? 'Unlock transaction' : 'Lock transaction');
+                button.innerHTML = data.is_locked
+                    ? '<i class="fas fa-lock text-warning"></i>'
+                    : '<i class="fas fa-lock-open text-muted"></i>';
+            })
+            .catch(error => {
+                console.error('Error toggling transaction lock:', error);
+                alert(error.message || 'Error toggling transaction lock. Please try again.');
+            })
+            .finally(() => {
+                button.disabled = false;
+                button.style.opacity = '1';
+            });
+        });
+
+        content.addEventListener('input', function (event) {
+            if (!event.target.matches('.duplicate-description-search')) return;
+
+            const query = event.target.value.trim().toLowerCase();
+            const groups = content.querySelectorAll('.duplicate-group');
+            let visibleGroups = 0;
+
+            groups.forEach(group => {
+                const matches = !query || Array.from(group.querySelectorAll('.duplicate-transaction'))
+                    .some(row => row.dataset.transactionDescription.toLowerCase().includes(query));
+                group.style.display = matches ? '' : 'none';
+                if (matches) visibleGroups++;
+            });
+
+            content.querySelector('.duplicate-search-empty').style.display =
+                visibleGroups === 0 ? 'block' : 'none';
+        });
+
         content.addEventListener('change', function (event) {
             if (event.target.matches('.duplicate-keep-all')) {
                 event.target.closest('.duplicate-group').querySelectorAll('.duplicate-keep-radio').forEach(radio => {
@@ -1015,6 +1072,11 @@ document.addEventListener('DOMContentLoaded', function() {
                 }
 
                 let html = `<div class="alert alert-warning"><i class="fas fa-exclamation-triangle"></i> Found <strong>${data.duplicate_groups.length}</strong> group(s) of possible duplicates (<strong>${data.total_duplicates}</strong> extra record(s)). Choose one transaction to keep or keep all in a group; unkept transactions will be deleted.</div>`;
+                html += `<div class="mb-3">
+                    <label for="duplicateDescriptionSearch" class="form-label">Search transaction descriptions</label>
+                    <input type="search" class="form-control duplicate-description-search" id="duplicateDescriptionSearch" placeholder="Search descriptions..." autocomplete="off">
+                </div>
+                <div class="alert alert-secondary duplicate-search-empty" style="display:none;">No duplicate groups match this description.</div>`;
 
                 data.duplicate_groups.forEach(function (group, gi) {
                     html += `<div class="card mb-3 border-warning duplicate-group">
@@ -1036,7 +1098,7 @@ document.addEventListener('DOMContentLoaded', function() {
                         const id = escapeHtml(txn.id);
                         const debit = Number.parseFloat(txn.debit) || 0;
                         const credit = Number.parseFloat(txn.credit) || 0;
-                        html += `<tr class="duplicate-transaction${ti === 0 ? ' table-success' : ''}" data-transaction-id="${id}">
+                        html += `<tr class="duplicate-transaction${ti === 0 ? ' table-success' : ''}" data-transaction-id="${id}" data-transaction-description="${escapeHtml(txn.transaction_detail)}">
                             <td class="text-center"><input type="radio" class="form-check-input duplicate-keep-radio" name="duplicate-keep-${gi}" value="${id}" aria-label="Keep transaction ${id}" ${checked}></td>
                             <td>${id}</td>
                             <td>${escapeHtml(txn.posted_date)}</td>
@@ -1046,7 +1108,7 @@ document.addEventListener('DOMContentLoaded', function() {
                             <td class="text-right text-danger">${debit > 0 ? '$' + debit.toFixed(2) : '-'}</td>
                             <td class="text-right text-success">${credit > 0 ? '$' + credit.toFixed(2) : '-'}</td>
                             <td>${escapeHtml(txn.spending_type)}</td>
-                            <td>${txn.is_locked ? '<i class="fas fa-lock text-warning"></i>' : '<i class="fas fa-lock-open text-muted"></i>'}</td>
+                            <td class="text-center"><button type="button" class="btn btn-sm p-0 border-0 bg-transparent duplicate-lock-toggle" data-transaction-id="${id}" data-locked="${txn.is_locked ? 'true' : 'false'}" title="${txn.is_locked ? 'Click to unlock' : 'Click to lock'}" aria-label="${txn.is_locked ? 'Unlock transaction' : 'Lock transaction'}"><i class="fas fa-${txn.is_locked ? 'lock text-warning' : 'lock-open text-muted'}"></i></button></td>
                         </tr>`;
                     });
                     html += `</tbody></table></div></div>`;
