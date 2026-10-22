@@ -2,6 +2,22 @@
 
 @section('title', 'Transactions')
 
+@push('styles')
+<style>
+    #duplicatesContent .duplicate-transaction.table-success > td {
+        background-color: #d1e7dd !important;
+        box-shadow: inset 0 0 0 9999px #d1e7dd !important;
+        color: #0f5132 !important;
+    }
+
+    #duplicatesContent .duplicate-transaction.table-danger > td {
+        background-color: #f8d7da !important;
+        box-shadow: inset 0 0 0 9999px #f8d7da !important;
+        color: #842029 !important;
+    }
+</style>
+@endpush
+
 @section('content')
 <div class="container-fluid">
     <div class="row">
@@ -421,7 +437,7 @@
     <div class="modal-dialog modal-xl">
         <div class="modal-content">
             <div class="modal-header">
-                <h5 class="modal-title" id="duplicatesModalLabel"><i class="fas fa-copy"></i> Duplicate Transactions</h5>
+                <h5 class="modal-title" id="duplicatesModalLabel"><i class="fas fa-copy"></i> Review Duplicate Transactions</h5>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
             <div class="modal-body" id="duplicatesModalBody">
@@ -435,7 +451,7 @@
                 <span class="text-muted me-auto" id="duplicatesSummary"></span>
                 <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
                 <button type="button" class="btn btn-danger" id="deleteSelectedDuplicatesBtn">
-                    <i class="fas fa-trash"></i> Delete Selected
+                    <i class="fas fa-trash"></i> Delete Unkept Transactions
                 </button>
             </div>
         </div>
@@ -923,24 +939,74 @@ document.addEventListener('DOMContentLoaded', function() {
     // Find Duplicates
     const findDuplicatesBtn = document.getElementById('findDuplicatesBtn');
     if (findDuplicatesBtn) {
+        const content = document.getElementById('duplicatesContent');
+
+        function escapeHtml(value) {
+            return String(value ?? '').replace(/[&<>"']/g, character => ({
+                '&': '&amp;',
+                '<': '&lt;',
+                '>': '&gt;',
+                '"': '&quot;',
+                "'": '&#039;'
+            })[character]);
+        }
+
+        function updateDuplicateSummary() {
+            const groups = content.querySelectorAll('.duplicate-group');
+            const rows = content.querySelectorAll('.duplicate-transaction');
+            const keepIds = new Set();
+            groups.forEach(group => {
+                if (group.querySelector('.duplicate-keep-all').checked) {
+                    group.querySelectorAll('.duplicate-transaction').forEach(row => {
+                        keepIds.add(row.dataset.transactionId);
+                    });
+                } else {
+                    const keepRadio = group.querySelector('.duplicate-keep-radio:checked');
+                    if (keepRadio) keepIds.add(keepRadio.value);
+                }
+            });
+
+            content.querySelectorAll('.duplicate-transaction').forEach(row => {
+                const isKept = keepIds.has(row.dataset.transactionId);
+                row.classList.toggle('table-success', isKept);
+                row.classList.toggle('table-danger', !isKept);
+            });
+
+            document.getElementById('duplicatesSummary').textContent =
+                `${keepIds.size} transaction(s) marked to keep across ${groups.length} group(s); ${rows.length - keepIds.size} unkept transaction(s) marked for deletion`;
+        }
+
+        content.addEventListener('change', function (event) {
+            if (event.target.matches('.duplicate-keep-all')) {
+                event.target.closest('.duplicate-group').querySelectorAll('.duplicate-keep-radio').forEach(radio => {
+                    radio.disabled = event.target.checked;
+                });
+                updateDuplicateSummary();
+            } else if (event.target.matches('.duplicate-keep-radio')) {
+                updateDuplicateSummary();
+            }
+        });
+
         findDuplicatesBtn.addEventListener('click', function () {
             // Reset modal state
             document.getElementById('duplicatesLoading').style.display = 'block';
-            document.getElementById('duplicatesContent').style.display = 'none';
+            content.style.display = 'none';
             document.getElementById('duplicatesModalFooter').style.display = 'none';
 
             const modal = new bootstrap.Modal(document.getElementById('duplicatesModal'));
             modal.show();
 
-            fetch('/transactions/find-duplicates', {
+            fetch(`/transactions/find-duplicates${window.location.search}`, {
                 headers: {
                     'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').getAttribute('content')
                 }
             })
-            .then(r => r.json())
+            .then(response => {
+                if (!response.ok) throw new Error(`Request failed with status ${response.status}`);
+                return response.json();
+            })
             .then(data => {
                 document.getElementById('duplicatesLoading').style.display = 'none';
-                const content = document.getElementById('duplicatesContent');
 
                 if (!data.duplicate_groups || data.duplicate_groups.length === 0) {
                     content.innerHTML = '<div class="alert alert-success"><i class="fas fa-check-circle"></i> No duplicate transactions found.</div>';
@@ -948,35 +1014,38 @@ document.addEventListener('DOMContentLoaded', function() {
                     return;
                 }
 
-                let html = `<div class="alert alert-warning"><i class="fas fa-exclamation-triangle"></i> Found <strong>${data.duplicate_groups.length}</strong> group(s) of duplicates (<strong>${data.total_duplicates}</strong> extra record(s)). The first row in each group is kept by default — check rows to delete.</div>`;
+                let html = `<div class="alert alert-warning"><i class="fas fa-exclamation-triangle"></i> Found <strong>${data.duplicate_groups.length}</strong> group(s) of possible duplicates (<strong>${data.total_duplicates}</strong> extra record(s)). Choose one transaction to keep or keep all in a group; unkept transactions will be deleted.</div>`;
 
                 data.duplicate_groups.forEach(function (group, gi) {
-                    html += `<div class="card mb-3 border-warning">
-                        <div class="card-header bg-warning bg-opacity-10 py-2">
-                            <strong>Group ${gi + 1}</strong> — ${group[0].transaction_detail} &nbsp;|&nbsp; ${group[0].bank} &nbsp;|&nbsp; ${group[0].transaction_date}
+                    html += `<div class="card mb-3 border-warning duplicate-group">
+                        <div class="card-header bg-warning bg-opacity-10 py-2 d-flex justify-content-between align-items-center">
+                            <div><strong>Group ${gi + 1}</strong> — ${escapeHtml(group[0].bank)} &nbsp;|&nbsp; Transaction date: ${escapeHtml(group[0].transaction_date)} &nbsp;|&nbsp; Posted date: ${escapeHtml(group[0].posted_date)}</div>
+                            <label class="form-check-label text-nowrap ms-3"><input type="checkbox" class="form-check-input duplicate-keep-all"> Keep all (${group.length}/${group.length})</label>
                         </div>
                         <div class="card-body p-0">
                         <table class="table table-sm table-bordered mb-0">
                             <thead class="thead-light">
                                 <tr>
-                                    <th width="40" class="text-center">Del</th>
+                                    <th width="60" class="text-center">Keep</th>
                                     <th>ID</th><th>Posted</th><th>Txn Date</th><th>Description</th><th>Bank</th><th class="text-right">Debit</th><th class="text-right">Credit</th><th>Type</th><th>Locked</th>
                                 </tr>
                             </thead>
                             <tbody>`;
                     group.forEach(function (txn, ti) {
-                        const checked = ti > 0 ? 'checked' : '';
-                        const rowClass = ti > 0 ? 'table-danger' : '';
-                        html += `<tr class="${rowClass}">
-                            <td class="text-center"><input type="checkbox" class="form-check-input dup-checkbox" value="${txn.id}" ${checked}></td>
-                            <td>${txn.id}</td>
-                            <td>${txn.posted_date}</td>
-                            <td>${txn.transaction_date}</td>
-                            <td>${txn.transaction_detail}</td>
-                            <td>${txn.bank}</td>
-                            <td class="text-right text-danger">${txn.debit > 0 ? '$' + parseFloat(txn.debit).toFixed(2) : '-'}</td>
-                            <td class="text-right text-success">${txn.credit > 0 ? '$' + parseFloat(txn.credit).toFixed(2) : '-'}</td>
-                            <td>${txn.spending_type}</td>
+                        const checked = ti === 0 ? 'checked' : '';
+                        const id = escapeHtml(txn.id);
+                        const debit = Number.parseFloat(txn.debit) || 0;
+                        const credit = Number.parseFloat(txn.credit) || 0;
+                        html += `<tr class="duplicate-transaction${ti === 0 ? ' table-success' : ''}" data-transaction-id="${id}">
+                            <td class="text-center"><input type="radio" class="form-check-input duplicate-keep-radio" name="duplicate-keep-${gi}" value="${id}" aria-label="Keep transaction ${id}" ${checked}></td>
+                            <td>${id}</td>
+                            <td>${escapeHtml(txn.posted_date)}</td>
+                            <td>${escapeHtml(txn.transaction_date)}</td>
+                            <td>${escapeHtml(txn.transaction_detail)}</td>
+                            <td>${escapeHtml(txn.bank)}</td>
+                            <td class="text-right text-danger">${debit > 0 ? '$' + debit.toFixed(2) : '-'}</td>
+                            <td class="text-right text-success">${credit > 0 ? '$' + credit.toFixed(2) : '-'}</td>
+                            <td>${escapeHtml(txn.spending_type)}</td>
                             <td>${txn.is_locked ? '<i class="fas fa-lock text-warning"></i>' : '<i class="fas fa-lock-open text-muted"></i>'}</td>
                         </tr>`;
                     });
@@ -986,12 +1055,13 @@ document.addEventListener('DOMContentLoaded', function() {
                 content.innerHTML = html;
                 content.style.display = 'block';
                 document.getElementById('duplicatesModalFooter').style.display = 'flex';
-                document.getElementById('duplicatesSummary').textContent = `${data.total_duplicates} duplicate(s) pre-selected for deletion`;
+                updateDuplicateSummary();
             })
             .catch(err => {
+                console.error('Error fetching duplicate transactions:', err);
                 document.getElementById('duplicatesLoading').style.display = 'none';
-                document.getElementById('duplicatesContent').innerHTML = '<div class="alert alert-danger">Error fetching duplicates. Please try again.</div>';
-                document.getElementById('duplicatesContent').style.display = 'block';
+                content.innerHTML = '<div class="alert alert-danger">Error fetching duplicates. Please try again.</div>';
+                content.style.display = 'block';
             });
         });
     }
@@ -1000,12 +1070,34 @@ document.addEventListener('DOMContentLoaded', function() {
     const deleteBtn = document.getElementById('deleteSelectedDuplicatesBtn');
     if (deleteBtn) {
         deleteBtn.addEventListener('click', function () {
-            const ids = Array.from(document.querySelectorAll('.dup-checkbox:checked')).map(cb => cb.value);
-            if (ids.length === 0) {
-                alert('No transactions selected for deletion.');
+            const groups = Array.from(document.querySelectorAll('#duplicatesContent .duplicate-group'));
+            const incompleteGroup = groups.some(group =>
+                !group.querySelector('.duplicate-keep-all').checked &&
+                !group.querySelector('.duplicate-keep-radio:checked')
+            );
+            if (incompleteGroup) {
+                alert('Choose a transaction to keep or select Keep all in every duplicate group.');
                 return;
             }
-            if (!confirm(`Delete ${ids.length} selected duplicate transaction(s)? Locked transactions will be skipped.`)) return;
+
+            const keepIds = new Set();
+            groups.forEach(group => {
+                if (group.querySelector('.duplicate-keep-all').checked) {
+                    group.querySelectorAll('.duplicate-transaction').forEach(row => {
+                        keepIds.add(row.dataset.transactionId);
+                    });
+                } else {
+                    keepIds.add(group.querySelector('.duplicate-keep-radio:checked').value);
+                }
+            });
+            const ids = Array.from(document.querySelectorAll('#duplicatesContent .duplicate-transaction'))
+                .map(row => row.dataset.transactionId)
+                .filter(id => !keepIds.has(id));
+            if (ids.length === 0) {
+                alert('There are no unkept transactions to delete.');
+                return;
+            }
+            if (!confirm(`Delete ${ids.length} unkept transaction(s)? Locked transactions will be skipped.`)) return;
 
             fetch('/transactions/delete-duplicates', {
                 method: 'POST',
@@ -1015,7 +1107,10 @@ document.addEventListener('DOMContentLoaded', function() {
                 },
                 body: JSON.stringify({ transaction_ids: ids })
             })
-            .then(r => r.json())
+            .then(response => {
+                if (!response.ok) throw new Error(`Request failed with status ${response.status}`);
+                return response.json();
+            })
             .then(data => {
                 if (data.success) {
                     bootstrap.Modal.getInstance(document.getElementById('duplicatesModal')).hide();
@@ -1025,7 +1120,10 @@ document.addEventListener('DOMContentLoaded', function() {
                     alert('Error: ' + (data.message || 'Unknown error'));
                 }
             })
-            .catch(() => alert('Error deleting duplicates. Please try again.'));
+            .catch(error => {
+                console.error('Error deleting duplicate transactions:', error);
+                alert('Error deleting duplicates. Please try again.');
+            });
         });
     }
 });

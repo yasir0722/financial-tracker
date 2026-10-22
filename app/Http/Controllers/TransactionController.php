@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use Illuminate\Http\Request;
+use Illuminate\Database\Eloquent\Builder;
 use App\Models\Transaction;
 use App\Models\Bank;
 use App\Models\RefSpendingType;
@@ -20,54 +21,12 @@ class TransactionController extends Controller
     {
         $query = Transaction::with(['bank', 'carExpense'])->where('user_id', auth()->id());
 
-        if ($request->boolean('car_expense')) {
-            $query->whereHas('carExpense');
-        }
-
-        // Filter by bank
-        if ($request->filled('bank_id')) {
-            $query->where('bank_id', $request->bank_id);
-        }
-
-        // Filter by date range
-        if ($request->filled('date_from')) {
-            $query->where('transaction_date', '>=', $request->date_from);
-        }
-
-        if ($request->filled('date_to')) {
-            $query->where('transaction_date', '<=', $request->date_to);
-        }
-
-        if ($request->filled('year') && is_numeric($request->year)) {
-            $query->whereYear('transaction_date', (int) $request->year);
-        }
-
-        if ($request->filled('month') && is_numeric($request->month)) {
-            $month = (int) $request->month;
-            if ($month >= 1 && $month <= 12) {
-                $query->whereMonth('transaction_date', $month);
-            }
-        }
-
-        // Filter by spending type
-        if ($request->filled('spending_type_id')) {
-            $query->where('spending_type_id', $request->spending_type_id);
-        }
-
-        // Filter by lock status
-        if ($request->filled('lock_status')) {
-            $query->where('is_locked', $request->lock_status === 'locked');
-        }
-
-        // Search in transaction details
-        if ($request->filled('search')) {
-            $query->where('transaction_detail', 'like', '%' . $request->search . '%');
-        }
+        $this->applyTransactionFilters($query, $request);
 
         // Sorting
         $sortField = $request->get('sort', 'transaction_date');
         $sortDirection = $request->get('direction', 'desc');
-        
+
         // Validate sort field to prevent SQL injection
         $allowedSortFields = ['posted_date', 'transaction_date', 'transaction_detail', 'debit', 'credit', 'is_locked'];
         if (in_array($sortField, $allowedSortFields)) {
@@ -88,6 +47,48 @@ class TransactionController extends Controller
         $spendingTypes = \App\Models\RefSpendingType::getOptions();
 
         return view('transactions.index', compact('transactions', 'banks', 'quickDates', 'spendingTypes'));
+    }
+
+    private function applyTransactionFilters(Builder $query, Request $request): void
+    {
+        if ($request->boolean('car_expense')) {
+            $query->whereHas('carExpense');
+        }
+
+        if ($request->filled('bank_id')) {
+            $query->where('bank_id', $request->bank_id);
+        }
+
+        if ($request->filled('date_from')) {
+            $query->where('transaction_date', '>=', $request->date_from);
+        }
+
+        if ($request->filled('date_to')) {
+            $query->where('transaction_date', '<=', $request->date_to);
+        }
+
+        if ($request->filled('year') && is_numeric($request->year)) {
+            $query->whereYear('transaction_date', (int) $request->year);
+        }
+
+        if ($request->filled('month') && is_numeric($request->month)) {
+            $month = (int) $request->month;
+            if ($month >= 1 && $month <= 12) {
+                $query->whereMonth('transaction_date', $month);
+            }
+        }
+
+        if ($request->filled('spending_type_id')) {
+            $query->where('spending_type_id', $request->spending_type_id);
+        }
+
+        if ($request->filled('lock_status')) {
+            $query->where('is_locked', $request->lock_status === 'locked');
+        }
+
+        if ($request->filled('search')) {
+            $query->where('transaction_detail', 'like', '%' . $request->search . '%');
+        }
     }
 
     /**
@@ -1374,15 +1375,16 @@ class TransactionController extends Controller
         // Use chunking to avoid loading all transactions into memory at once (low-RAM server)
         $groups = [];
 
-        Transaction::where('user_id', auth()->id())
-            ->with(['bank', 'spendingType'])
-            ->orderBy('id')
-            ->chunk(200, function ($chunk) use (&$groups) {
+        $query = Transaction::where('user_id', auth()->id())
+            ->with(['bank', 'spendingType']);
+
+        $this->applyTransactionFilters($query, $request);
+
+        $query->orderBy('id')->chunk(200, function ($chunk) use (&$groups) {
                 foreach ($chunk as $t) {
                     $key = implode('||', [
-                        (string) $t->posted_date,
-                        (string) $t->transaction_date,
-                        trim($t->transaction_detail),
+                        $t->posted_date->toDateString(),
+                        $t->transaction_date->toDateString(),
                         $t->bank_id,
                         number_format((float) $t->debit, 2),
                         number_format((float) $t->credit, 2),
