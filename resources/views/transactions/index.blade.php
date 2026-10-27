@@ -952,8 +952,9 @@ document.addEventListener('DOMContentLoaded', function() {
         }
 
         function updateDuplicateSummary() {
-            const groups = content.querySelectorAll('.duplicate-group');
-            const rows = content.querySelectorAll('.duplicate-transaction');
+            const groups = Array.from(content.querySelectorAll('.duplicate-group'))
+                .filter(group => group.style.display !== 'none');
+            const rows = groups.flatMap(group => Array.from(group.querySelectorAll('.duplicate-transaction')));
             const keepIds = new Set();
             groups.forEach(group => {
                 if (group.querySelector('.duplicate-keep-all').checked) {
@@ -974,6 +975,26 @@ document.addEventListener('DOMContentLoaded', function() {
 
             document.getElementById('duplicatesSummary').textContent =
                 `${keepIds.size} transaction(s) marked to keep across ${groups.length} group(s); ${rows.length - keepIds.size} unkept transaction(s) marked for deletion`;
+        }
+
+        function applyDuplicateFilters() {
+            const query = content.querySelector('.duplicate-description-search').value.trim().toLowerCase();
+            const lockFilter = content.querySelector('.duplicate-lock-filter').value;
+            const groups = content.querySelectorAll('.duplicate-group');
+            let visibleGroups = 0;
+
+            groups.forEach(group => {
+                const descriptionMatches = !query || Array.from(group.querySelectorAll('.duplicate-transaction'))
+                    .some(row => row.dataset.transactionDescription.toLowerCase().includes(query));
+                const lockStatusMatches = lockFilter === 'all' || group.dataset.lockStatus === lockFilter;
+                const matches = descriptionMatches && lockStatusMatches;
+                group.style.display = matches ? '' : 'none';
+                if (matches) visibleGroups++;
+            });
+
+            content.querySelector('.duplicate-search-empty').style.display =
+                visibleGroups === 0 ? 'block' : 'none';
+            updateDuplicateSummary();
         }
 
         content.addEventListener('click', function (event) {
@@ -1004,6 +1025,11 @@ document.addEventListener('DOMContentLoaded', function() {
                 button.innerHTML = data.is_locked
                     ? '<i class="fas fa-lock text-warning"></i>'
                     : '<i class="fas fa-lock-open text-muted"></i>';
+                const group = button.closest('.duplicate-group');
+                const hasUnlockedTransaction = Array.from(group.querySelectorAll('.duplicate-lock-toggle'))
+                    .some(lockButton => lockButton.dataset.locked === 'false');
+                group.dataset.lockStatus = hasUnlockedTransaction ? 'unlocked' : 'locked';
+                applyDuplicateFilters();
             })
             .catch(error => {
                 console.error('Error toggling transaction lock:', error);
@@ -1017,24 +1043,13 @@ document.addEventListener('DOMContentLoaded', function() {
 
         content.addEventListener('input', function (event) {
             if (!event.target.matches('.duplicate-description-search')) return;
-
-            const query = event.target.value.trim().toLowerCase();
-            const groups = content.querySelectorAll('.duplicate-group');
-            let visibleGroups = 0;
-
-            groups.forEach(group => {
-                const matches = !query || Array.from(group.querySelectorAll('.duplicate-transaction'))
-                    .some(row => row.dataset.transactionDescription.toLowerCase().includes(query));
-                group.style.display = matches ? '' : 'none';
-                if (matches) visibleGroups++;
-            });
-
-            content.querySelector('.duplicate-search-empty').style.display =
-                visibleGroups === 0 ? 'block' : 'none';
+            applyDuplicateFilters();
         });
 
         content.addEventListener('change', function (event) {
-            if (event.target.matches('.duplicate-keep-all')) {
+            if (event.target.matches('.duplicate-lock-filter')) {
+                applyDuplicateFilters();
+            } else if (event.target.matches('.duplicate-keep-all')) {
                 event.target.closest('.duplicate-group').querySelectorAll('.duplicate-keep-radio').forEach(radio => {
                     radio.disabled = event.target.checked;
                 });
@@ -1072,14 +1087,25 @@ document.addEventListener('DOMContentLoaded', function() {
                 }
 
                 let html = `<div class="alert alert-warning"><i class="fas fa-exclamation-triangle"></i> Found <strong>${data.duplicate_groups.length}</strong> group(s) of possible duplicates (<strong>${data.total_duplicates}</strong> extra record(s)). Choose one transaction to keep or keep all in a group; unkept transactions will be deleted.</div>`;
-                html += `<div class="mb-3">
-                    <label for="duplicateDescriptionSearch" class="form-label">Search transaction descriptions</label>
-                    <input type="search" class="form-control duplicate-description-search" id="duplicateDescriptionSearch" placeholder="Search descriptions..." autocomplete="off">
+                html += `<div class="row g-2 align-items-end mb-3">
+                    <div class="col-12 col-md-8">
+                        <label for="duplicateDescriptionSearch" class="form-label">Search transaction descriptions</label>
+                        <input type="search" class="form-control duplicate-description-search" id="duplicateDescriptionSearch" placeholder="Search descriptions..." autocomplete="off">
+                    </div>
+                    <div class="col-12 col-md-4">
+                        <label for="duplicateLockFilter" class="form-label">Lock status</label>
+                        <select class="form-select duplicate-lock-filter" id="duplicateLockFilter">
+                            <option value="unlocked" selected>Has unlocked transaction</option>
+                            <option value="all">All lock states</option>
+                            <option value="locked">All transactions locked</option>
+                        </select>
+                    </div>
                 </div>
-                <div class="alert alert-secondary duplicate-search-empty" style="display:none;">No duplicate groups match this description.</div>`;
+                <div class="alert alert-secondary duplicate-search-empty" style="display:none;">No duplicate groups match these filters.</div>`;
 
                 data.duplicate_groups.forEach(function (group, gi) {
-                    html += `<div class="card mb-3 border-warning duplicate-group">
+                    const hasUnlockedTransaction = group.some(txn => !txn.is_locked);
+                    html += `<div class="card mb-3 border-warning duplicate-group" data-lock-status="${hasUnlockedTransaction ? 'unlocked' : 'locked'}">
                         <div class="card-header bg-warning bg-opacity-10 py-2 d-flex justify-content-between align-items-center">
                             <div><strong>Group ${gi + 1}</strong> — ${escapeHtml(group[0].bank)} &nbsp;|&nbsp; Transaction date: ${escapeHtml(group[0].transaction_date)} &nbsp;|&nbsp; Posted date: ${escapeHtml(group[0].posted_date)}</div>
                             <label class="form-check-label text-nowrap ms-3"><input type="checkbox" class="form-check-input duplicate-keep-all"> Keep all (${group.length}/${group.length})</label>
@@ -1117,7 +1143,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 content.innerHTML = html;
                 content.style.display = 'block';
                 document.getElementById('duplicatesModalFooter').style.display = 'flex';
-                updateDuplicateSummary();
+                applyDuplicateFilters();
             })
             .catch(err => {
                 console.error('Error fetching duplicate transactions:', err);
@@ -1132,10 +1158,15 @@ document.addEventListener('DOMContentLoaded', function() {
     const deleteBtn = document.getElementById('deleteSelectedDuplicatesBtn');
     if (deleteBtn) {
         deleteBtn.addEventListener('click', function () {
-            const groups = Array.from(document.querySelectorAll('#duplicatesContent .duplicate-group'));
-            const incompleteGroup = groups.some(group =>
-                !group.querySelector('.duplicate-keep-all').checked &&
-                !group.querySelector('.duplicate-keep-radio:checked')
+        const groups = Array.from(document.querySelectorAll('#duplicatesContent .duplicate-group'))
+            .filter(group => group.style.display !== 'none');
+        if (groups.length === 0) {
+            alert('There are no visible duplicate groups to process.');
+            return;
+        }
+        const incompleteGroup = groups.some(group =>
+            !group.querySelector('.duplicate-keep-all').checked &&
+            !group.querySelector('.duplicate-keep-radio:checked')
             );
             if (incompleteGroup) {
                 alert('Choose a transaction to keep or select Keep all in every duplicate group.');
@@ -1152,7 +1183,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     keepIds.add(group.querySelector('.duplicate-keep-radio:checked').value);
                 }
             });
-            const ids = Array.from(document.querySelectorAll('#duplicatesContent .duplicate-transaction'))
+            const ids = groups.flatMap(group => Array.from(group.querySelectorAll('.duplicate-transaction')))
                 .map(row => row.dataset.transactionId)
                 .filter(id => !keepIds.has(id));
             if (ids.length === 0) {
