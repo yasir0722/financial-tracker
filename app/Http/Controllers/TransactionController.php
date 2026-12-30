@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Log;
 use Carbon\Carbon;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class TransactionController extends Controller
 {
@@ -23,17 +24,7 @@ class TransactionController extends Controller
 
         $this->applyTransactionFilters($query, $request);
 
-        // Sorting
-        $sortField = $request->get('sort', 'transaction_date');
-        $sortDirection = $request->get('direction', 'desc');
-
-        // Validate sort field to prevent SQL injection
-        $allowedSortFields = ['posted_date', 'transaction_date', 'transaction_detail', 'debit', 'credit', 'is_locked'];
-        if (in_array($sortField, $allowedSortFields)) {
-            $query->orderBy($sortField, $sortDirection);
-        } else {
-            $query->orderBy('transaction_date', 'desc');
-        }
+        $this->applyTransactionSort($query, $request);
 
         $transactions = $query->with(['bank', 'spendingType'])
                             ->paginate(50);
@@ -47,6 +38,69 @@ class TransactionController extends Controller
         $spendingTypes = \App\Models\RefSpendingType::getOptions();
 
         return view('transactions.index', compact('transactions', 'banks', 'quickDates', 'spendingTypes'));
+    }
+
+    /**
+     * Download every transaction matching the current filters as CSV
+     */
+    public function export(Request $request): StreamedResponse
+    {
+        $query = Transaction::with(['bank', 'spendingType', 'carExpense'])->where('user_id', auth()->id());
+
+        $this->applyTransactionFilters($query, $request);
+        $this->applyTransactionSort($query, $request);
+
+        $filename = 'transactions-' . now('Asia/Kuala_Lumpur')->format('Y-m-d') . '.csv';
+
+        return response()->streamDownload(function () use ($query) {
+            $output = fopen('php://output', 'w');
+            fwrite($output, "\xEF\xBB\xBF"); // Lets Excel detect UTF-8
+
+            $write = fn (array $row) => fputcsv($output, $row, ',', '"', '');
+            $write(['Posted Date', 'Transaction Date', 'Bank', 'Type', 'Description', 'Car', 'Debit', 'Credit', 'Balance Impact', 'Locked']);
+
+            foreach ($query->lazy(500) as $transaction) {
+                $write([
+                    $transaction->posted_date?->format('Y-m-d'),
+                    $transaction->transaction_date?->format('Y-m-d'),
+                    $this->csvText($transaction->bank?->name),
+                    $this->csvText($transaction->spendingType?->name),
+                    $this->csvText($transaction->transaction_detail),
+                    $transaction->carExpense ? 'Yes' : 'No',
+                    $transaction->debit ?? '0.00',
+                    $transaction->credit ?? '0.00',
+                    number_format($transaction->amount, 2, '.', ''),
+                    $transaction->is_locked ? 'Yes' : 'No',
+                ]);
+            }
+
+            fclose($output);
+        }, $filename, ['Content-Type' => 'text/csv; charset=UTF-8', 'Cache-Control' => 'private, no-store']);
+    }
+
+    /**
+     * Stop spreadsheet apps from running imported text as a formula
+     */
+    private function csvText(?string $value): string
+    {
+        $value = (string) $value;
+
+        return preg_match('/^\s*[=+\-@]/', $value) ? "'" . $value : $value;
+    }
+
+    private function applyTransactionSort(Builder $query, Request $request): void
+    {
+        $allowedSortFields = ['posted_date', 'transaction_date', 'transaction_detail', 'debit', 'credit', 'is_locked'];
+        $sortField = $request->get('sort', 'transaction_date');
+        $sortDirection = $request->get('direction') === 'asc' ? 'asc' : 'desc';
+
+        if (!in_array($sortField, $allowedSortFields, true)) {
+            $sortField = 'transaction_date';
+            $sortDirection = 'desc';
+        }
+
+        // The id keeps rows with equal values in a fixed order across pages.
+        $query->orderBy($sortField, $sortDirection)->orderBy('id', $sortDirection);
     }
 
     private function applyTransactionFilters(Builder $query, Request $request): void

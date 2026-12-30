@@ -172,9 +172,17 @@
                     <h6 class="m-0 font-weight-bold text-primary">
                         Transaction List ({{ $transactions->total() }} total)
                     </h6>
-                    <button type="button" class="btn btn-sm btn-outline-warning" id="findDuplicatesBtn">
-                        <i class="fas fa-copy"></i> Find Duplicates
-                    </button>
+                    <div class="d-flex gap-2">
+                        @if($transactions->total() > 0)
+                            <a href="{{ route('transactions.export', request()->except('page')) }}" class="btn btn-sm btn-outline-success"
+                               title="Download all {{ $transactions->total() }} listed transactions, including other pages">
+                                <i class="fas fa-download"></i> Export CSV
+                            </a>
+                        @endif
+                        <button type="button" class="btn btn-sm btn-outline-warning" id="findDuplicatesBtn">
+                            <i class="fas fa-copy"></i> Find Duplicates
+                        </button>
+                    </div>
                 </div>
                 <div class="card-body">
                     <!-- Bulk Actions Toolbar -->

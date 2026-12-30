@@ -52,6 +52,7 @@ Route::middleware(['auth', 'verified', 'password.change'])->group(function () {
 
     // Transaction routes
     Route::get('/transactions/find-duplicates', [TransactionController::class, 'findDuplicates'])->name('transactions.find-duplicates');
+    Route::get('/transactions/export', [TransactionController::class, 'export'])->name('transactions.export');
     Route::resource('transactions', TransactionController::class);
 
     // CSV Import routes
