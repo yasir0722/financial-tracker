@@ -7,13 +7,17 @@
 
     <div class="d-flex justify-content-between align-items-center mb-4">
         <h1 class="h3 mb-0">Investments</h1>
+        <button type="button" class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#kwspModal">
+            <i class="fas fa-plus me-1"></i> Update KWSP
+        </button>
     </div>
 
     @if(empty($chartData))
         <div class="alert alert-info">
             <i class="fas fa-info-circle me-2"></i>
             No investment transactions found yet. Import a Tabung Haji / ASB statement with a running balance
-            (e.g. via <a href="{{ route('transactions.import.form') }}">Import Transactions</a>) to see growth charts here.
+            (e.g. via <a href="{{ route('transactions.import.form') }}">Import Transactions</a>) to see growth charts here,
+            or use Update KWSP to enter your KWSP balance.
         </div>
     @else
         <div class="row g-3 mb-4" id="investment-selectors">
@@ -33,6 +37,20 @@
 
         @foreach($chartData as $bankId => $data)
             <div class="investment-panel" data-investment-panel="{{ $bankId }}" {{ !$loop->first ? 'hidden' : '' }}>
+            @if($bankId === 'kwsp')
+                <div class="row g-3 mb-4">
+                    @foreach(['persaraan' => 'Akaun Persaraan', 'sejahtera' => 'Akaun Sejahtera', 'fleksibel' => 'Akaun Fleksibel'] as $field => $label)
+                        <div class="col-md-4">
+                            <div class="card h-100">
+                                <div class="card-body">
+                                    <div class="text-muted small mb-1">{{ $label }}</div>
+                                    <div class="h5 mb-0">RM {{ number_format($latestKwsp->$field, 2) }}</div>
+                                </div>
+                            </div>
+                        </div>
+                    @endforeach
+                </div>
+            @endif
             <div class="card mb-4">
                 <div class="card-header">
                     <i class="fas fa-chart-bar me-1"></i> {{ $data['name'] }} — Yearly Increase
@@ -85,6 +103,37 @@
         @endforeach
     @endif
 
+</div>
+
+<div class="modal fade" id="kwspModal" tabindex="-1" aria-labelledby="kwspModalLabel" aria-hidden="true">
+    <div class="modal-dialog">
+        <form class="modal-content" method="POST" action="{{ route('investments.kwsp.store') }}">
+            @csrf
+            <div class="modal-header">
+                <h5 class="modal-title" id="kwspModalLabel">Update KWSP balance</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <p class="small text-muted">Copy the amounts from KWSP i-Akaun. Saving the same date again replaces that balance.</p>
+                <div class="mb-3">
+                    <label for="kwsp_balance_date" class="form-label">Balance date</label>
+                    <input type="date" class="form-control @error('balance_date') is-invalid @enderror" id="kwsp_balance_date"
+                           name="balance_date" value="{{ old('balance_date', now('Asia/Kuala_Lumpur')->format('Y-m-d')) }}" required>
+                </div>
+                @foreach(['persaraan' => 'Akaun Persaraan', 'sejahtera' => 'Akaun Sejahtera', 'fleksibel' => 'Akaun Fleksibel'] as $field => $label)
+                    <div class="mb-3">
+                        <label for="kwsp_{{ $field }}" class="form-label">{{ $label }} (RM)</label>
+                        <input type="number" class="form-control @error($field) is-invalid @enderror" id="kwsp_{{ $field }}"
+                               name="{{ $field }}" value="{{ old($field) }}" min="0" step="0.01" inputmode="decimal" required>
+                    </div>
+                @endforeach
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                <button type="submit" class="btn btn-primary">Save balance</button>
+            </div>
+        </form>
+    </div>
 </div>
 
 @push('scripts')
@@ -182,6 +231,10 @@ document.addEventListener('DOMContentLoaded', function () {
 
     const firstSelector = document.querySelector('.investment-selector');
     if (firstSelector) selectInvestment(firstSelector.dataset.investmentId);
+
+    @if($errors->hasAny(['balance_date', 'persaraan', 'sejahtera', 'fleksibel']))
+        new bootstrap.Modal(document.getElementById('kwspModal')).show();
+    @endif
 });
 </script>
 @endpush

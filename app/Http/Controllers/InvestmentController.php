@@ -2,13 +2,17 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Requests\KwspBalanceRequest;
 use App\Models\Bank;
+use App\Models\KwspBalance;
 use App\Models\Transaction;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Support\Collection;
 
 class InvestmentController extends Controller
 {
     /**
-     * Show yearly growth charts for investment accounts (e.g. Tabung Haji, ASB)
+     * Show yearly growth charts for investment accounts (e.g. Tabung Haji, ASB, KWSP)
      */
     public function index()
     {
@@ -23,57 +27,84 @@ class InvestmentController extends Controller
                 ->where('bank_id', $bank->id)
                 ->whereNotNull('balance')
                 ->orderBy('transaction_date')
-                ->get(['transaction_date', 'balance']);
+                ->get(['transaction_date', 'balance'])
+                ->toBase();
 
-            if ($transactions->isEmpty()) {
-                continue;
-            }
+            $this->addInvestment($chartData, $yearlySummary, $bank->id, $bank->name, $transactions->map(fn ($t) => [
+                'date' => $t->transaction_date,
+                'balance' => (float) $t->balance,
+            ]));
+        }
 
-            $chartData[$bank->id] = [
-                'name' => $bank->name,
-                'labels' => $transactions->map(fn ($t) => $t->transaction_date->format('Y-m-d'))->values(),
-                'balances' => $transactions->map(fn ($t) => (float) $t->balance)->values(),
-            ];
+        $kwspBalances = KwspBalance::where('user_id', $userId)->orderBy('balance_date')->get();
+        $latestKwsp = $kwspBalances->last();
 
-            $byYear = $transactions->groupBy(fn ($t) => $t->transaction_date->format('Y'));
-            $years = $byYear->keys()->sort()->values();
+        $this->addInvestment($chartData, $yearlySummary, 'kwsp', 'KWSP', $kwspBalances->toBase()->map(fn ($b) => [
+            'date' => $b->balance_date,
+            'balance' => $b->total,
+        ]));
 
-            $summary = [];
+        return view('investments.index', compact('investmentBanks', 'chartData', 'yearlySummary', 'latestKwsp'));
+    }
 
-            foreach ($years as $yearIndex => $year) {
-                $yearTransactions = $byYear[$year];
-                $startBalance = (float) $yearTransactions->first()->balance;
-                $nextYear = $years->get($yearIndex + 1);
-                $endBalance = $nextYear !== null
-                    ? (float) $byYear[$nextYear]->first()->balance
-                    : (float) $yearTransactions->last()->balance;
-                $increase = round($endBalance - $startBalance, 2);
+    /**
+     * Save a KWSP balance snapshot; entering the same date again corrects it
+     */
+    public function storeKwsp(KwspBalanceRequest $request): RedirectResponse
+    {
+        $data = $request->validated();
+        $balance = KwspBalance::where('user_id', auth()->id())
+            ->whereDate('balance_date', $data['balance_date'])
+            ->first() ?? new KwspBalance(['user_id' => auth()->id()]);
+        $balance->fill($data)->save();
 
-                $summary[] = [
-                    'year' => $year,
-                    'start_balance' => $startBalance,
-                    'start_date' => $yearTransactions->first()->transaction_date->format('Y-m-d'),
-                    'end_balance' => $endBalance,
-                    'end_date' => $nextYear !== null
-                        ? $byYear[$nextYear]->first()->transaction_date->format('Y-m-d')
-                        : $yearTransactions->last()->transaction_date->format('Y-m-d'),
-                    'end_date_label' => $nextYear !== null
-                        ? $byYear[$nextYear]->first()->transaction_date->format('d M Y')
-                        : $yearTransactions->last()->transaction_date->format('d M Y'),
-                    'increase' => $increase,
-                    'growth_percent' => $startBalance != 0 ? round(($increase / $startBalance) * 100, 2) : null,
-                ];
-            }
+        return redirect()->route('investments.index')->with('success', 'KWSP balance saved.');
+    }
 
-            $yearlySummary[$bank->id] = [
-                'name' => $bank->name,
-                'latest_balance' => (float) $transactions->last()->balance,
-                'latest_date' => $transactions->last()->transaction_date->format('Y-m-d'),
-                'latest_date_label' => $transactions->last()->transaction_date->format('d M Y'),
-                'years' => $summary,
+    /**
+     * Add chart data and yearly summary for one account from its dated balances (oldest first)
+     */
+    private function addInvestment(array &$chartData, array &$yearlySummary, int|string $key, string $name, Collection $points): void
+    {
+        if ($points->isEmpty()) {
+            return;
+        }
+
+        $chartData[$key] = [
+            'name' => $name,
+            'labels' => $points->map(fn ($p) => $p['date']->format('Y-m-d'))->values(),
+            'balances' => $points->pluck('balance')->values(),
+        ];
+
+        $byYear = $points->groupBy(fn ($p) => $p['date']->format('Y'));
+        $years = $byYear->keys()->sort()->values();
+        $summary = [];
+
+        foreach ($years as $yearIndex => $year) {
+            $start = $byYear[$year]->first();
+            $nextYear = $years->get($yearIndex + 1);
+            $end = $nextYear !== null ? $byYear[$nextYear]->first() : $byYear[$year]->last();
+            $increase = round($end['balance'] - $start['balance'], 2);
+
+            $summary[] = [
+                'year' => $year,
+                'start_balance' => $start['balance'],
+                'start_date' => $start['date']->format('Y-m-d'),
+                'end_balance' => $end['balance'],
+                'end_date' => $end['date']->format('Y-m-d'),
+                'end_date_label' => $end['date']->format('d M Y'),
+                'increase' => $increase,
+                'growth_percent' => $start['balance'] != 0 ? round(($increase / $start['balance']) * 100, 2) : null,
             ];
         }
 
-        return view('investments.index', compact('investmentBanks', 'chartData', 'yearlySummary'));
+        $latest = $points->last();
+        $yearlySummary[$key] = [
+            'name' => $name,
+            'latest_balance' => $latest['balance'],
+            'latest_date' => $latest['date']->format('Y-m-d'),
+            'latest_date_label' => $latest['date']->format('d M Y'),
+            'years' => $summary,
+        ];
     }
 }

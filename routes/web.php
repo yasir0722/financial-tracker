@@ -43,6 +43,7 @@ Route::middleware(['auth', 'verified', 'password.change'])->group(function () {
 
     // Investment routes
     Route::get('/investments', [InvestmentController::class, 'index'])->name('investments.index');
+    Route::post('/investments/kwsp', [InvestmentController::class, 'storeKwsp'])->name('investments.kwsp.store');
 
     // Car maintenance routes
     Route::resource('vehicles', VehicleController::class)->except(['show']);
