@@ -36,6 +36,13 @@ return [
             'throw' => false,
         ],
 
+        'receipt_private' => [
+            'driver' => 'local',
+            'root' => env('RECEIPT_PRIVATE_ROOT', storage_path('app/private/receipts')),
+            'visibility' => 'private',
+            'throw' => true,
+        ],
+
         'public' => [
             'driver' => 'local',
             'root' => storage_path('app/public'),

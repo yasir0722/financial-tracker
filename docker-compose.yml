@@ -12,11 +12,56 @@ services:
     volumes:
       - ./:/var/www
       - ./docker/php/local.ini:/usr/local/etc/php/conf.d/local.ini
+    environment:
+      REDIS_HOST: redis
     networks:
       - financial-tracker
     depends_on:
       - db
       - redis
+
+  receipt-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: financial-tracker
+    container_name: financial-tracker-receipt-worker
+    restart: unless-stopped
+    working_dir: /var/www
+    command: php artisan queue:work redis --queue=receipts --sleep=3 --tries=3 --timeout=180
+    volumes:
+      - ./:/var/www
+      - ./docker/php/local.ini:/usr/local/etc/php/conf.d/local.ini
+    environment:
+      REDIS_HOST: redis
+    networks:
+      - financial-tracker
+    depends_on:
+      - db
+      - redis
+
+  telegram-poller:
+    profiles:
+      - telegram-poller
+    build:
+      context: ./docker/telegram-poller
+      dockerfile: Dockerfile
+    container_name: financial-tracker-telegram-poller
+    restart: unless-stopped
+    environment:
+      TELEGRAM_API_ID: ${TELEGRAM_API_ID:-}
+      TELEGRAM_API_HASH: ${TELEGRAM_API_HASH:-}
+      TELEGRAM_RECEIPT_GROUP_ID: ${TELEGRAM_RECEIPT_GROUP_ID:-}
+      TELEGRAM_RECEIPT_SENDER_ID: ${TELEGRAM_RECEIPT_SENDER_ID:-}
+      TELEGRAM_RECEIPT_INGEST_SECRET: ${TELEGRAM_RECEIPT_INGEST_SECRET:-}
+      TELEGRAM_RECEIPT_SESSION_PATH: ${TELEGRAM_RECEIPT_SESSION_PATH:-/data/fintrack-user}
+      TELEGRAM_RECEIPT_INGEST_URL: http://webserver/api/telegram/receipts/ingest
+    volumes:
+      - ./storage/app/private/telegram-user:/data
+    networks:
+      - financial-tracker
+    depends_on:
+      - webserver
 
   webserver:
     image: nginx:alpine

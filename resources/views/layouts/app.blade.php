@@ -577,6 +577,9 @@
             <a class="nav-link {{ request()->routeIs('transactions.*') ? 'active' : '' }}" href="{{ route('transactions.index') }}">
                 <i class="fas fa-arrow-right-arrow-left"></i> Transactions
             </a>
+            <a class="nav-link {{ request()->routeIs('receipts.*') ? 'active' : '' }}" href="{{ route('receipts.index') }}">
+                <i class="fas fa-receipt"></i> Receipts
+            </a>
             <a class="nav-link {{ request()->routeIs('monitor.*') ? 'active' : '' }}" href="{{ route('monitor.index') }}">
                 <i class="fas fa-chart-line"></i> Monitor
             </a>

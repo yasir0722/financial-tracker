@@ -10,6 +10,7 @@ use App\Http\Controllers\InvestmentController;
 use App\Http\Controllers\VehicleController;
 use App\Http\Controllers\CarExpenseController;
 use App\Http\Controllers\MobileController;
+use App\Http\Controllers\ReceiptController;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -43,6 +44,15 @@ Route::middleware(['auth', 'verified', 'password.change'])->group(function () {
 
     // Investment routes
     Route::get('/investments', [InvestmentController::class, 'index'])->name('investments.index');
+
+    // Receipt capture and review
+    Route::get('/receipts', [ReceiptController::class, 'index'])->name('receipts.index');
+    Route::post('/receipts', [ReceiptController::class, 'store'])->name('receipts.store');
+    Route::get('/receipts/{receipt}', [ReceiptController::class, 'show'])->name('receipts.show');
+    Route::patch('/receipts/{receipt}', [ReceiptController::class, 'update'])->name('receipts.update');
+    Route::get('/receipts/{receipt}/file', [ReceiptController::class, 'file'])->name('receipts.file');
+    Route::post('/receipts/{receipt}/retry', [ReceiptController::class, 'retry'])->name('receipts.retry');
+    Route::delete('/receipts/{receipt}', [ReceiptController::class, 'destroy'])->name('receipts.destroy');
 
     // Car maintenance routes
     Route::resource('vehicles', VehicleController::class)->except(['show']);
