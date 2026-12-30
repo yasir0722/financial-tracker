@@ -52,11 +52,7 @@ class InvestmentController extends Controller
      */
     public function storeKwsp(KwspBalanceRequest $request): RedirectResponse
     {
-        $data = $request->validated();
-        $balance = KwspBalance::where('user_id', auth()->id())
-            ->whereDate('balance_date', $data['balance_date'])
-            ->first() ?? new KwspBalance(['user_id' => auth()->id()]);
-        $balance->fill($data)->save();
+        KwspBalance::record(auth()->id(), $request->validated());
 
         return redirect()->route('investments.index')->with('success', 'KWSP balance saved.');
     }

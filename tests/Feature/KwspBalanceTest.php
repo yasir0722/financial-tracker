@@ -69,6 +69,22 @@ class KwspBalanceTest extends TestCase
         $this->assertSame(0, KwspBalance::count());
     }
 
+    public function test_command_asks_again_after_a_bad_amount_and_saves(): void
+    {
+        $user = User::factory()->create();
+
+        $this->artisan('kwsp:add')
+            ->expectsQuestion('Balance date (YYYY-MM-DD)', '2026-12-31')
+            ->expectsQuestion('Akaun Persaraan (RM)', 'abc')
+            ->expectsQuestion('Akaun Persaraan (RM)', '1,000.10')
+            ->expectsQuestion('Akaun Sejahtera (RM)', '200.20')
+            ->expectsQuestion('Akaun Fleksibel (RM)', '30.30')
+            ->expectsConfirmation("Save RM 1,230.60 for {$user->email} on 2026-12-31? (replaces any balance on that date)", 'yes')
+            ->assertSuccessful();
+
+        $this->assertSame(1230.60, KwspBalance::where('user_id', $user->id)->sole()->total);
+    }
+
     public function test_existing_investment_yearly_summary_is_unchanged(): void
     {
         $user = User::factory()->create();

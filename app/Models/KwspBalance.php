@@ -21,6 +21,19 @@ class KwspBalance extends Model
         return $this->belongsTo(User::class);
     }
 
+    /**
+     * Save a user's balance; the same date replaces the earlier one
+     */
+    public static function record(int $userId, array $data): self
+    {
+        $balance = static::where('user_id', $userId)
+            ->whereDate('balance_date', $data['balance_date'])
+            ->first() ?? new static(['user_id' => $userId]);
+        $balance->fill($data)->save();
+
+        return $balance;
+    }
+
     public function getTotalAttribute(): float
     {
         return round((float) $this->persaraan + (float) $this->sejahtera + (float) $this->fleksibel, 2);
