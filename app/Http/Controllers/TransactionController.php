@@ -417,6 +417,7 @@ class TransactionController extends Controller
                     $updatedCount = 0;
                     $skippedCount = 0;
                     $errors = [];
+                    $matchedIds = []; // Saved rows already paired with a row of this file
             
                     foreach ($transactions as $parsedData) {
                         if (isset($parsedData['error'])) {
@@ -425,33 +426,30 @@ class TransactionController extends Controller
                         }
 
                         try {
-                            $match = Transaction::where('user_id', auth()->id())
-                                ->where('posted_date', $parsedData['posted_date'])
-                                ->where('transaction_date', $parsedData['transaction_date'])
-                                ->where('transaction_detail', $parsedData['transaction_detail'])
-                                ->where('bank_id', $request->bank_id)
-                                ->first();
+                            $match = $this->findImportedTransaction($parsedData, (int) $request->bank_id, $matchedIds);
 
                             if ($match?->is_locked) {
+                                $matchedIds[] = $match->id;
                                 $skippedCount++;
                                 continue;
                             }
 
-                            // Use updateOrCreate to prevent duplicates
-                            $transaction = Transaction::updateOrCreate([
-                                // Unique identifier fields
+                            $transaction = $match ?? new Transaction([
                                 'user_id' => auth()->id(),
                                 'posted_date' => $parsedData['posted_date'],
                                 'transaction_date' => $parsedData['transaction_date'],
                                 'transaction_detail' => $parsedData['transaction_detail'],
-                                'bank_id' => $request->bank_id
-                            ], [
-                                // Fields to update if record exists
+                                'bank_id' => $request->bank_id,
+                            ]);
+
+                            $transaction->fill([
                                 'debit' => $parsedData['debit'],
                                 'credit' => $parsedData['credit'],
                                 'balance' => $parsedData['balance'] ?? null,
-                                'spending_type_id' => $parsedData['spending_type_id']
-                            ]);
+                                // Keep a type the user may have corrected by hand
+                                'spending_type_id' => $transaction->spending_type_id ?? $parsedData['spending_type_id'],
+                            ])->save();
+                            $matchedIds[] = $transaction->id;
 
                             if ($transaction->wasRecentlyCreated) {
                                 $importedCount++;
@@ -515,6 +513,34 @@ class TransactionController extends Controller
             return redirect()->back()
                            ->withErrors(['csv_files' => 'Error processing files: ' . $e->getMessage()]);
         }
+    }
+
+    /**
+     * Find the saved transaction for an imported row. Each saved row pairs with
+     * one row per file, so repeat purchases are kept and re-imports add nothing.
+     */
+    private function findImportedTransaction(array $row, int $bankId, array $matchedIds): ?Transaction
+    {
+        $detail = $this->comparableDetail($row['transaction_detail']);
+
+        return Transaction::where('user_id', auth()->id())
+            ->where('bank_id', $bankId)
+            ->where('posted_date', $row['posted_date'])
+            ->where('transaction_date', $row['transaction_date'])
+            ->where('debit', number_format((float) $row['debit'], 2, '.', ''))
+            ->where('credit', number_format((float) $row['credit'], 2, '.', ''))
+            ->orderBy('id')
+            ->get()
+            ->first(fn (Transaction $saved) => !in_array($saved->id, $matchedIds, true)
+                && $this->comparableDetail($saved->transaction_detail) === $detail);
+    }
+
+    /**
+     * CIMB ends the same description with a varying number of pipes between downloads
+     */
+    private function comparableDetail(?string $detail): string
+    {
+        return mb_strtolower(trim(preg_replace('/[\s|]+/u', ' ', (string) $detail) ?? (string) $detail));
     }
 
     /**
